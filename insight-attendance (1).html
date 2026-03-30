@@ -1,0 +1,1678 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>인사이트 특강</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;600;700&family=Pretendard:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ════════════════════════════════════════════════════
+// ▼ Supabase 프로젝트 설정으로 교체하세요
+//   Supabase Dashboard → Project Settings → API
+// ════════════════════════════════════════════════════
+const SUPABASE_URL  = 'https://sphlnetaqtvotvxafsup.supabase.co';
+const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNwaGxuZXRhcXR2b3R2eGFmc3VwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4MzIxODEsImV4cCI6MjA5MDQwODE4MX0.VN6TmBrT3HUXSy0s54CbQpJRbk5XrhqK1UXxBxaFol0';
+
+(async () => {
+  try {
+    const { createClient } = supabase;
+    const _sb = createClient(SUPABASE_URL, SUPABASE_ANON);
+    window._sb = _sb;
+    window._sbReady = true;
+
+    // ── 초기 데이터 로드 ──────────────────────────
+    async function loadAll() {
+      const [lecRes, attRes, rvRes] = await Promise.all([
+        _sb.from('lectures').select('*').order('date', { ascending: false }),
+        _sb.from('attendance').select('*'),
+        _sb.from('reviews').select('*').order('created_at', { ascending: false }),
+      ]);
+      // lectures: 배열 → {id: obj} 맵으로 변환
+      window._lectures = {};
+      (lecRes.data || []).forEach(r => {
+        // materials: Supabase JSONB → null이면 빈객체, 배열이면 객체로 변환
+        let mats = r.materials;
+        if (!mats || Array.isArray(mats)) mats = {};
+        window._lectures[r.id] = {
+          title: r.title, date: r.date, time: r.time,
+          place: r.place, speaker: r.speaker,
+          entryCode: r.entry_code, exitCode: r.exit_code,
+          status: r.status, createdAt: r.created_at,
+          materials: mats
+        };
+      });
+      // attendance: {lecId: {empNo: obj}} 맵
+      window._attendance = {};
+      (attRes.data || []).forEach(r => {
+        if (!window._attendance[r.lecture_id]) window._attendance[r.lecture_id] = {};
+        window._attendance[r.lecture_id][r.emp_no] = {
+          empNo: r.emp_no, name: r.name, dept: r.dept,
+          entryTime: r.entry_time, entryTs: r.entry_ts,
+          exitTime: r.exit_time, exitTs: r.exit_ts,
+        };
+      });
+      // reviews: {lecId: {key: obj}} 맵
+      window._reviews = {};
+      (rvRes.data || []).forEach(r => {
+        if (!window._reviews[r.lecture_id]) window._reviews[r.lecture_id] = {};
+        window._reviews[r.lecture_id][r.id] = {
+          lecId: r.lecture_id, lecName: r.lec_name,
+          empNo: r.emp_no, name: r.name, dept: r.dept,
+          starContent: r.star_content, starSpeaker: r.star_speaker,
+          text: r.review_text, createdAt: r.created_at, ts: new Date(r.created_at).getTime()
+        };
+      });
+      renderHome(); renderHistory(); renderAdminLecList();
+      renderAttList(); updateStats(); renderAdminReviews();
+    }
+    await loadAll();
+
+    // ── Realtime 구독 ─────────────────────────────
+    _sb.channel('db-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'lectures' },  () => loadAll())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' },() => loadAll())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'reviews' },   () => loadAll())
+      .subscribe();
+
+  } catch(e) {
+    console.warn('Supabase 미연결 — 데모 모드', e);
+  }
+})();
+</script>
+
+<style>
+:root{
+  --c:#FEFAF2; --c2:#F8F1E0; --c3:#EFE4C8; --c4:#E3D3AF;
+  --a:#E69C18; --a2:#C98410;
+  --o:#D96030; --o2:#BC4E20;
+  --br:#7A4820; --br2:#5A3210; --br3:#3C2008;
+  --tx:#2A1A06; --tx2:#7A5838; --tx3:#AA8860;
+  --bd:rgba(122,72,32,.11); --bd2:rgba(122,72,32,.20);
+  --sh:0 2px 18px rgba(122,72,32,.09);
+  --r:18px; --rs:12px;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+body{font-family:'Pretendard',-apple-system,sans-serif;background:var(--c2);color:var(--tx);min-height:100vh;}
+.shell{max-width:390px;margin:0 auto;min-height:100vh;background:var(--c);overflow:hidden;box-shadow:0 0 80px rgba(122,72,32,.18);}
+.sbar{display:flex;justify-content:space-between;align-items:center;padding:14px 22px 6px;font-size:12px;font-weight:600;color:var(--tx2);}
+.sbar .clk{font-size:15px;font-weight:700;color:var(--tx);}
+.screen{display:none;flex-direction:column;min-height:100vh;animation:fadeUp .22s ease;}
+.screen.active{display:flex;}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.topnav{display:flex;align-items:center;gap:10px;padding:10px 20px;background:var(--c);border-bottom:1px solid var(--bd);position:sticky;top:0;z-index:10;}
+.bbk{width:36px;height:36px;border-radius:10px;background:var(--c2);border:1px solid var(--bd2);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:18px;color:var(--br);flex-shrink:0;}
+.ntitle{font-family:'Noto Serif KR',serif;font-size:17px;font-weight:700;color:var(--tx);flex:1;}
+.scroll{flex:1;overflow-y:auto;padding:18px 20px 110px;}
+.scroll::-webkit-scrollbar{display:none;}
+.bnav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:390px;background:rgba(254,250,242,.96);backdrop-filter:blur(20px);border-top:1px solid var(--bd2);display:flex;padding:8px 0 26px;z-index:20;}
+.ni{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;cursor:pointer;color:var(--tx3);font-size:10px;font-weight:500;transition:color .2s;}
+.ni.on{color:var(--o);}
+.nic{font-size:22px;}
+.card{background:var(--c);border:1px solid var(--bd2);border-radius:var(--r);padding:18px;margin-bottom:12px;box-shadow:var(--sh);}
+.cf{background:var(--c2);border:1px solid var(--bd);border-radius:var(--rs);padding:13px 16px;margin-bottom:9px;}
+.btn{width:100%;padding:15px;border:none;border-radius:var(--rs);font-family:inherit;font-size:15px;font-weight:600;cursor:pointer;transition:all .15s;letter-spacing:-.3px;}
+.bp{background:linear-gradient(135deg,var(--a),var(--o));color:#fff;box-shadow:0 4px 20px rgba(232,152,24,.3);}
+.bp:active{transform:scale(.98);}
+.bs{background:var(--c2);color:var(--tx);border:1px solid var(--bd2);}
+.bo{background:transparent;color:var(--br);border:1.5px solid var(--br);}
+.bd-{background:rgba(200,78,32,.07);color:var(--o2);border:1px solid rgba(200,78,32,.18);}
+.bsm{padding:9px 14px;font-size:13px;width:auto;border-radius:9px;}
+.lbl{font-size:11px;font-weight:600;color:var(--tx3);letter-spacing:.8px;text-transform:uppercase;margin-bottom:5px;}
+.inp{width:100%;padding:13px 15px;background:var(--c2);border:1.5px solid var(--bd2);border-radius:var(--rs);color:var(--tx);font-family:inherit;font-size:15px;outline:none;transition:border-color .2s;}
+.inp:focus{border-color:var(--a);}
+.inp::placeholder{color:var(--tx3);}
+.ig{margin-bottom:13px;}
+.otp-row{display:flex;gap:7px;justify-content:center;margin:22px 0;}
+.oc{width:48px;height:58px;background:var(--c2);border:2px solid var(--bd2);border-radius:12px;text-align:center;font-size:26px;font-weight:700;color:var(--tx);font-variant-numeric:tabular-nums;outline:none;transition:border-color .2s;font-family:inherit;}
+.oc:focus{border-color:var(--a);background:var(--c);}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:4px 10px;border-radius:20px;}
+.pa{background:rgba(230,156,24,.15);color:var(--a2);border:1px solid rgba(230,156,24,.28);}
+.po{background:rgba(217,96,48,.12);color:var(--o2);border:1px solid rgba(217,96,48,.24);}
+.pg{background:rgba(34,160,74,.1);color:#186832;border:1px solid rgba(34,160,74,.22);}
+.pbr{background:rgba(122,72,32,.1);color:var(--br);border:1px solid rgba(122,72,32,.2);}
+.stl{font-size:11px;font-weight:600;color:var(--tx3);letter-spacing:1.2px;text-transform:uppercase;margin:22px 0 10px;}
+.stl:first-child{margin-top:0;}
+.pb{height:7px;background:var(--c3);border-radius:4px;overflow:hidden;}
+.pf{height:100%;background:linear-gradient(90deg,var(--a),var(--o));border-radius:4px;transition:width .6s ease;}
+.lc{background:var(--c);border:1px solid var(--bd2);border-radius:var(--r);padding:18px;margin-bottom:11px;position:relative;overflow:hidden;cursor:pointer;transition:box-shadow .2s;box-shadow:var(--sh);}
+.lc:active{box-shadow:0 4px 24px rgba(122,72,32,.2);}
+.lc::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;border-radius:4px 0 0 4px;}
+.lc.live::before{background:var(--o);}
+.lc.done::before{background:#28a745;}
+.lc.upcoming::before{background:var(--a);}
+.lcd{font-size:11px;color:var(--tx3);margin-bottom:5px;}
+.lct{font-family:'Noto Serif KR',serif;font-size:16px;font-weight:700;color:var(--tx);margin-bottom:8px;line-height:1.35;}
+.lci{font-size:12px;color:var(--tx2);display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
+.hero{background:linear-gradient(135deg,#FFF5DC 0%,#FFE8B0 60%,#FFD580 100%);border:1px solid rgba(230,156,24,.28);border-radius:var(--r);padding:22px 20px;margin-bottom:18px;position:relative;overflow:hidden;}
+.hero::after{content:'◎';position:absolute;right:-12px;top:-12px;font-size:95px;color:rgba(230,156,24,.16);line-height:1;pointer-events:none;}
+.sgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;}
+.sc{background:var(--c2);border:1px solid var(--bd);border-radius:var(--rs);padding:15px;}
+.scv{font-size:28px;font-weight:700;color:var(--tx);}
+.scl{font-size:11px;color:var(--tx2);margin-top:3px;}
+.tabs{display:flex;gap:4px;background:var(--c2);border-radius:11px;padding:4px;margin-bottom:16px;}
+.tb{flex:1;padding:9px;border-radius:8px;border:none;background:transparent;color:var(--tx3);font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:all .2s;}
+.tb.on{background:var(--c);color:var(--tx);font-weight:700;box-shadow:0 1px 6px rgba(122,72,32,.1);}
+.cpair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-bottom:14px;}
+.cbox{background:var(--c2);border:1.5px solid var(--bd2);border-radius:var(--rs);padding:14px 10px;text-align:center;min-width:0;overflow:hidden;}
+.cbl{font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;margin-bottom:8px;}
+.cbox.en .cbl{color:var(--o);}
+.cbox.ex .cbl{color:var(--a2);}
+.cbv{font-size:24px;font-weight:700;letter-spacing:3px;font-variant-numeric:tabular-nums;word-break:break-all;}
+.cbox.en .cbv{color:var(--o2);}
+.cbox.ex .cbv{color:var(--a2);}
+.bck{width:40px;height:40px;flex-shrink:0;background:var(--c3);border:1px solid var(--bd2);border-radius:9px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--br);font-size:15px;}
+.ar{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--bd);}
+.ar:last-child{border-bottom:none;}
+.av{width:36px;height:36px;border-radius:10px;background:var(--c3);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:var(--br);flex-shrink:0;}
+.an{font-size:14px;font-weight:500;}
+.ad{font-size:11px;color:var(--tx3);}
+.at{font-size:11px;color:var(--tx3);margin-left:auto;text-align:right;line-height:1.8;}
+.moverlay{display:none;position:fixed;inset:0;background:rgba(42,26,6,.44);z-index:50;align-items:flex-end;justify-content:center;backdrop-filter:blur(4px);}
+.moverlay.open{display:flex;}
+.msheet{width:100%;max-width:390px;background:var(--c);border-radius:24px 24px 0 0;padding:22px 20px 44px;animation:su .28s ease;max-height:90vh;overflow-y:auto;}
+.msheet::-webkit-scrollbar{display:none;}
+@keyframes su{from{transform:translateY(100%)}to{transform:translateY(0)}}
+.mh{width:34px;height:4px;background:var(--c3);border-radius:2px;margin:0 auto 18px;}
+.mt{font-family:'Noto Serif KR',serif;font-size:19px;font-weight:700;margin-bottom:4px;}
+.ms{font-size:13px;color:var(--tx2);margin-bottom:18px;}
+.sr{width:88px;height:88px;border-radius:50%;border:3px solid #28a745;background:rgba(40,167,69,.08);display:flex;align-items:center;justify-content:center;font-size:40px;margin:0 auto 22px;animation:pop .38s cubic-bezier(.175,.885,.32,1.275);}
+@keyframes pop{from{transform:scale(.5);opacity:0}to{transform:scale(1);opacity:1}}
+.toast{position:fixed;bottom:92px;left:50%;transform:translateX(-50%) translateY(14px);background:var(--br3);color:#FFF9EE;padding:11px 20px;border-radius:30px;font-size:13px;font-weight:500;opacity:0;transition:all .28s;z-index:100;white-space:nowrap;pointer-events:none;box-shadow:0 4px 20px rgba(60,32,8,.28);}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+.abadge{font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--o2);background:rgba(217,96,48,.09);border:1px solid rgba(217,96,48,.22);border-radius:20px;padding:3px 10px;display:inline-flex;align-items:center;gap:4px;}
+.ldot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--o);margin-right:4px;animation:pls 1.5s infinite;}
+@keyframes pls{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.75)}}
+.loading{text-align:center;padding:38px;color:var(--tx3);font-size:14px;}
+
+/* ── 업로드 탭 ── */
+.up-tab-row{display:flex;gap:0;background:var(--c2);border:1.5px solid var(--bd2);border-radius:var(--rs);overflow:hidden;margin-bottom:14px;}
+.up-tab{flex:1;padding:10px;border:none;background:transparent;color:var(--tx3);font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:all .2s;}
+.up-tab.on{background:linear-gradient(135deg,var(--a),var(--o));color:#fff;font-weight:600;}
+
+/* ── 드롭존 ── */
+.dropzone{border:2px dashed var(--c4);border-radius:var(--rs);padding:28px 16px;text-align:center;cursor:pointer;transition:all .2s;background:var(--c2);position:relative;}
+.dropzone:hover,.dropzone.drag{border-color:var(--a);background:rgba(230,156,24,.06);}
+.dropzone input[type=file]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;}
+.dropzone-icon{font-size:30px;margin-bottom:8px;}
+.dropzone-txt{font-size:13px;font-weight:500;color:var(--tx2);}
+.dropzone-sub{font-size:11px;color:var(--tx3);margin-top:4px;}
+
+/* ── 파일 미리보기 ── */
+.file-preview{display:flex;align-items:center;gap:10px;background:var(--c2);border:1px solid var(--bd2);border-radius:var(--rs);padding:12px 14px;margin-top:10px;}
+.file-preview-ico{font-size:22px;flex-shrink:0;}
+.file-preview-name{font-size:13px;font-weight:500;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.file-preview-size{font-size:11px;color:var(--tx3);flex-shrink:0;}
+.file-preview-del{width:26px;height:26px;border-radius:7px;background:rgba(200,78,32,.1);border:none;cursor:pointer;color:var(--o2);font-size:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+
+/* ── 업로드 진행바 ── */
+.up-progress{height:5px;background:var(--c3);border-radius:3px;overflow:hidden;margin-top:10px;display:none;}
+.up-progress-fill{height:100%;background:linear-gradient(90deg,var(--a),var(--o));border-radius:3px;width:0%;transition:width .3s ease;}
+
+/* ── 별점 ── */
+.star-group{display:flex;gap:6px;justify-content:center;margin:10px 0 4px;}
+.star{font-size:32px;cursor:pointer;transition:transform .15s;color:#D3C4A8;user-select:none;}
+.star.on{color:var(--a);}
+.star:hover{transform:scale(1.15);}
+.star-label{text-align:center;font-size:12px;color:var(--tx3);margin-bottom:14px;min-height:16px;}
+
+/* ── 후기 카드 ── */
+.rv-card{background:var(--c2);border:1px solid var(--bd);border-radius:var(--rs);padding:14px 16px;margin-bottom:9px;}
+.rv-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+.rv-name{font-size:13px;font-weight:600;}
+.rv-dept{font-size:11px;color:var(--tx3);}
+.rv-stars{display:flex;gap:2px;font-size:13px;}
+.rv-text{font-size:13px;color:var(--tx2);line-height:1.55;margin-top:6px;}
+.rv-meta{font-size:11px;color:var(--tx3);margin-top:6px;}
+
+/* ── 이력 카드 ── */
+.hist-card{background:var(--c);border:1px solid var(--bd2);border-radius:var(--r);padding:18px;margin-bottom:12px;box-shadow:var(--sh);}
+.hist-lct{font-family:'Noto Serif KR',serif;font-size:16px;font-weight:700;color:var(--tx);margin-bottom:6px;line-height:1.35;}
+.hist-info{font-size:12px;color:var(--tx2);display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;}
+.mat-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--bd);}
+.mat-ico{width:36px;height:36px;border-radius:9px;background:rgba(230,156,24,.14);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;}
+
+/* ── 별점 요약 ── */
+.rv-summary{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;}
+.rv-sc{background:var(--c2);border:1px solid var(--bd);border-radius:var(--rs);padding:14px;text-align:center;}
+.rv-sc-val{font-size:26px;font-weight:700;}
+.rv-sc-stars{font-size:14px;color:var(--a);margin:2px 0;}
+.rv-sc-lbl{font-size:11px;color:var(--tx2);}
+</style>
+</head>
+<body>
+<div class="shell">
+<div class="sbar"><span class="clk" id="clock">09:41</span><span>●●● ▌▌▌</span></div>
+
+<!-- ════ 로그인 ════ -->
+<div class="screen active" id="s-login" style="padding:28px 24px;">
+  <div style="flex:1;display:flex;flex-direction:column;justify-content:center;">
+    <div style="margin-bottom:36px;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:2px;color:var(--o);text-transform:uppercase;margin-bottom:10px;">INSIGHT LECTURE</div>
+      <div style="font-family:'Noto Serif KR',serif;font-size:30px;font-weight:700;line-height:1.22;color:var(--tx);margin-bottom:8px;">인사이트<br>특강 출석 시스템</div>
+      <div style="font-size:14px;color:var(--tx2);">사내 역량 강화 특강 플랫폼</div>
+    </div>
+    <div class="ig"><div class="lbl">사번</div><input class="inp" id="li-emp" placeholder="예: 20240001" type="text"></div>
+    <div class="ig"><div class="lbl">이름</div><input class="inp" id="li-name" placeholder="홍길동" type="text"></div>
+    <div class="ig">
+      <div class="lbl">부서 <span style="color:var(--tx3);font-size:10px;font-weight:400;letter-spacing:0;">(접속마다 최신 부서로 자동 업데이트)</span></div>
+      <input class="inp" id="li-dept" placeholder="예: 인사팀" type="text">
+    </div>
+    <button class="btn bp" style="margin-top:6px;" onclick="doLogin()">입장하기 →</button>
+    <button class="btn bo" style="margin-top:9px;" onclick="go('s-admin-login')">관리자 로그인</button>
+  </div>
+</div>
+
+<!-- ════ 사용자 홈 — 예정·진행중만 ════ -->
+<div class="screen" id="s-user-home">
+  <div class="topnav"><span class="ntitle">인사이트 특강</span></div>
+  <div class="scroll">
+    <div class="hero">
+      <div style="font-size:12px;font-weight:600;color:var(--br);margin-bottom:6px;">안녕하세요, <span id="greet-name">님</span> 👋</div>
+      <div style="font-family:'Noto Serif KR',serif;font-size:22px;font-weight:700;margin-bottom:12px;">올해 <span style="color:var(--o);" id="user-cnt">0</span>회 이수 완료</div>
+      <div class="pb"><div class="pf" id="user-pbar" style="width:0%"></div></div>
+      <div style="font-size:11px;color:var(--br);margin-top:7px;font-weight:500;">6회 특강 중 <span id="user-remain">6</span>회 남음</div>
+    </div>
+    <div class="stl">진행중 · 예정 특강</div>
+    <div id="home-lec-list"><div class="loading">특강 정보를 불러오는 중…</div></div>
+    <div id="home-empty" style="display:none;">
+      <div style="text-align:center;padding:40px 0;color:var(--tx3);">
+        <div style="font-size:32px;margin-bottom:10px;">📅</div>
+        <div style="font-size:14px;">현재 예정·진행중인 특강이 없습니다</div>
+        <div style="font-size:12px;margin-top:4px;">특강 이력에서 완료된 강의를 확인하세요</div>
+      </div>
+    </div>
+  </div>
+  <nav class="bnav">
+    <div class="ni on"  onclick="utab('home',this)"><div class="nic">🏠</div>홈</div>
+    <div class="ni"     onclick="utab('attend',this)"><div class="nic">✅</div>출석</div>
+    <div class="ni"     onclick="utab('history',this)"><div class="nic">📖</div>특강이력</div>
+    <div class="ni"     onclick="utab('mypage',this)"><div class="nic">👤</div>마이</div>
+  </nav>
+</div>
+
+<!-- ════ 출석체크 ════ -->
+<div class="screen" id="s-attend">
+  <div class="topnav">
+    <div class="bbk" onclick="backHome()">←</div>
+    <span class="ntitle">출석체크</span>
+  </div>
+  <div class="scroll" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:calc(100vh - 80px);">
+    <div style="width:100%;">
+
+      <!-- 진행중 특강 선택 -->
+      <div id="attend-lec-select" style="margin-bottom:20px;">
+        <div class="lbl" style="margin-bottom:8px;">특강 선택</div>
+        <div id="live-lec-buttons" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <div id="no-live-msg" style="display:none;text-align:center;padding:32px 0;color:var(--tx3);">
+          <div style="font-size:28px;margin-bottom:8px;">⏸</div>
+          <div style="font-size:14px;">현재 진행중인 특강이 없습니다</div>
+        </div>
+      </div>
+
+      <!-- 선택된 특강 + 코드 입력 -->
+      <div id="attend-code-area" style="display:none;">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;">
+          <button onclick="clearLecSelection()" style="background:var(--c2);border:1px solid var(--bd2);border-radius:8px;padding:6px 10px;cursor:pointer;font-size:13px;color:var(--tx2);">← 다시 선택</button>
+          <div style="font-family:'Noto Serif KR',serif;font-size:14px;font-weight:700;color:var(--tx);" id="selected-lec-name"></div>
+        </div>
+
+        <div class="tabs" id="atabs">
+          <button class="tb on" onclick="atab('entry',this)">🟠 입장 코드</button>
+          <button class="tb" onclick="atab('exit',this)">🟡 퇴장 코드</button>
+        </div>
+
+        <div id="panel-entry">
+          <div style="text-align:center;margin-bottom:4px;">
+            <div style="font-size:12px;color:var(--tx2);">입장 코드 6자리를 입력해주세요</div>
+          </div>
+          <div class="otp-row" id="otp-en">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)">
+          </div>
+          <button class="btn bp" onclick="submitCode('entry')">입장 확인</button>
+        </div>
+
+        <div id="panel-exit" style="display:none;">
+          <div style="text-align:center;margin-bottom:4px;">
+            <div style="font-size:12px;color:var(--tx2);">퇴장 코드 6자리를 입력해주세요</div>
+          </div>
+          <div class="otp-row" id="otp-ex">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)" style="border-color:rgba(210,132,16,.33);">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)" style="border-color:rgba(210,132,16,.33);">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)" style="border-color:rgba(210,132,16,.33);">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)" style="border-color:rgba(210,132,16,.33);">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)" style="border-color:rgba(210,132,16,.33);">
+            <input class="oc" maxlength="1" type="text" inputmode="numeric" oninput="onxt(this)" style="border-color:rgba(210,132,16,.33);">
+          </div>
+          <button class="btn bs" onclick="submitCode('exit')">퇴장 확인</button>
+        </div>
+
+        <div style="font-size:12px;color:var(--tx3);text-align:center;margin-top:14px;">⏱ 특강 진행 중에만 코드 입력이 가능합니다</div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- ════ 입장 완료 ════ -->
+<div class="screen" id="s-success-entry">
+  <div class="scroll" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:calc(100vh - 40px);">
+    <div class="sr">✓</div>
+    <div style="font-family:'Noto Serif KR',serif;font-size:24px;font-weight:700;margin-bottom:8px;">입장 완료!</div>
+    <div style="font-size:14px;color:var(--tx2);margin-bottom:5px;" id="suc-en-lec"></div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:32px;" id="suc-en-ts"></div>
+    <div class="card" style="width:100%;text-align:left;">
+      <div style="font-size:12px;color:var(--tx2);margin-bottom:3px;">이수 현황</div>
+      <div style="font-family:'Noto Serif KR',serif;font-size:20px;font-weight:700;margin-bottom:9px;"><span id="s-cnt-en">0</span> / 6회 완료</div>
+      <div class="pb"><div class="pf" id="s-pb-en" style="width:0%"></div></div>
+    </div>
+    <button class="btn bp" style="margin-top:18px;width:100%;" onclick="backHome()">홈으로 돌아가기</button>
+    <button class="btn bo" style="margin-top:8px;width:100%;" onclick="goAttendExit()">퇴장 코드 입력하기</button>
+  </div>
+</div>
+
+<!-- ════ 퇴장 완료 → 후기 유도 ════ -->
+<div class="screen" id="s-success-exit">
+  <div class="scroll" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:calc(100vh - 40px);">
+    <div class="sr" style="border-color:var(--a);background:rgba(230,156,24,.08);">👋</div>
+    <div style="font-family:'Noto Serif KR',serif;font-size:24px;font-weight:700;margin-bottom:8px;">퇴장 완료!</div>
+    <div style="font-size:14px;color:var(--tx2);margin-bottom:5px;" id="suc-ex-lec"></div>
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:28px;" id="suc-ex-ts"></div>
+    <div class="card" style="width:100%;text-align:left;margin-bottom:16px;">
+      <div style="font-size:13px;font-weight:600;color:var(--tx);margin-bottom:4px;">오늘 특강은 어떠셨나요? 😊</div>
+      <div style="font-size:12px;color:var(--tx2);">소중한 후기가 더 나은 특강을 만듭니다</div>
+    </div>
+    <button class="btn bp" style="width:100%;" onclick="openReviewModal()">수강 후기 작성하기 ✍️</button>
+    <button class="btn bs" style="margin-top:8px;width:100%;" onclick="backHome()">다음에 작성하기</button>
+  </div>
+</div>
+
+<!-- ════ 특강 이력 (완료된 강의 + 자료) ════ -->
+<div class="screen" id="s-history">
+  <div class="topnav"><span class="ntitle">특강 이력</span></div>
+  <div class="scroll">
+    <div id="history-list"><div class="loading">이력을 불러오는 중…</div></div>
+  </div>
+  <nav class="bnav">
+    <div class="ni"    onclick="utab('home',this)"><div class="nic">🏠</div>홈</div>
+    <div class="ni"    onclick="utab('attend',this)"><div class="nic">✅</div>출석</div>
+    <div class="ni on"><div class="nic">📖</div>특강이력</div>
+    <div class="ni"    onclick="utab('mypage',this)"><div class="nic">👤</div>마이</div>
+  </nav>
+</div>
+
+<!-- ════ 마이페이지 ════ -->
+<div class="screen" id="s-mypage">
+  <div class="topnav"><span class="ntitle">마이페이지</span></div>
+  <div class="scroll">
+    <div class="hero" style="display:flex;align-items:center;gap:14px;">
+      <div style="width:52px;height:52px;border-radius:14px;background:rgba(230,156,24,.2);border:1.5px solid rgba(230,156,24,.38);display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;">👤</div>
+      <div>
+        <div style="font-family:'Noto Serif KR',serif;font-size:18px;font-weight:700;" id="my-name">-</div>
+        <div style="font-size:13px;color:var(--br);margin-top:2px;" id="my-info">-</div>
+      </div>
+    </div>
+    <div class="stl">이수 현황</div>
+    <div class="sgrid">
+      <div class="sc"><div class="scv" style="color:var(--o);" id="my-cnt">0</div><div class="scl">이수 완료</div></div>
+      <div class="sc"><div class="scv" id="my-rem">6</div><div class="scl">남은 특강</div></div>
+    </div>
+    <div class="stl">출석 이력</div>
+    <div class="card" style="padding:0 18px;"><div id="my-hist"><div class="loading">로딩중…</div></div></div>
+    <button class="btn bd-" style="margin-top:20px;" onclick="doLogout()">로그아웃</button>
+  </div>
+  <nav class="bnav">
+    <div class="ni"    onclick="utab('home',this)"><div class="nic">🏠</div>홈</div>
+    <div class="ni"    onclick="utab('attend',this)"><div class="nic">✅</div>출석</div>
+    <div class="ni"    onclick="utab('history',this)"><div class="nic">📖</div>특강이력</div>
+    <div class="ni on"><div class="nic">👤</div>마이</div>
+  </nav>
+</div>
+
+<!-- ════ 관리자 로그인 ════ -->
+<div class="screen" id="s-admin-login" style="padding:28px 24px;">
+  <div style="flex:1;display:flex;flex-direction:column;justify-content:center;">
+    <div style="margin-bottom:32px;">
+      <div class="abadge" style="margin-bottom:12px;">⚙ ADMIN ACCESS</div>
+      <div style="font-family:'Noto Serif KR',serif;font-size:26px;font-weight:700;margin-bottom:6px;">관리자 로그인</div>
+      <div style="font-size:13px;color:var(--tx2);">교육 담당자 전용 페이지</div>
+    </div>
+    <div class="ig"><div class="lbl">관리자 ID</div><input class="inp" id="ad-id" placeholder="admin" value="admin"></div>
+    <div class="ig"><div class="lbl">비밀번호</div><input class="inp" id="ad-pw" type="password" placeholder="••••••••"></div>
+    <button class="btn bp" style="margin-top:6px;" onclick="doAdminLogin()">관리자 입장</button>
+    <button class="btn bo" style="margin-top:9px;" onclick="go('s-login')">← 사용자 로그인</button>
+  </div>
+</div>
+
+<!-- ════ 관리자 홈 ════ -->
+<div class="screen" id="s-admin-home">
+  <div class="topnav"><span class="ntitle">관리자 대시보드</span><span class="abadge">관리자</span><button class="btn bd- bsm" style="padding:7px 12px;font-size:12px;width:auto;" onclick="doAdminLogout()">로그아웃</button></div>
+  <div class="scroll">
+    <div class="sgrid">
+      <div class="sc"><div class="scv" style="color:var(--o);" id="a-en">-</div><div class="scl">오늘 입장</div></div>
+      <div class="sc"><div class="scv" style="color:var(--a2);" id="a-ex">-</div><div class="scl">퇴장 완료</div></div>
+      <div class="sc"><div class="scv" id="a-tot">-</div><div class="scl">전체 인원</div></div>
+      <div class="sc"><div class="scv" id="a-lc">-</div><div class="scl">등록 특강</div></div>
+    </div>
+
+    <!-- 후기 요약 대시보드 -->
+    <div class="stl">수강 후기 요약</div>
+    <div id="review-dashboard">
+      <div class="loading">후기 데이터를 불러오는 중…</div>
+    </div>
+
+    <div class="stl">진행중 특강 코드</div>
+    <div class="card" id="live-card"><div style="font-size:13px;color:var(--tx2);">진행중인 특강이 없습니다</div></div>
+
+    <div class="stl">관리 메뉴</div>
+    <div class="cf" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;" onclick="go('s-admin-lectures')">
+      <div><div style="font-size:14px;font-weight:600;">특강 관리 및 자료 업로드</div><div style="font-size:12px;color:var(--tx2);margin-top:2px;">특강 생성 · 자료 등록 · 코드 설정</div></div>
+      <span style="color:var(--tx3);">→</span>
+    </div>
+    <div class="cf" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;" onclick="go('s-admin-attendance')">
+      <div><div style="font-size:14px;font-weight:600;">실시간 출석 현황</div><div style="font-size:12px;color:var(--tx2);margin-top:2px;">입장 · 퇴장 명단 · 타임스탬프</div></div>
+      <span style="color:var(--tx3);">→</span>
+    </div>
+    <div class="cf" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;" onclick="go('s-admin-reviews')">
+      <div><div style="font-size:14px;font-weight:600;">전체 수강 후기 관리</div><div style="font-size:12px;color:var(--tx2);margin-top:2px;">특강별 후기 · 별점 분석</div></div>
+      <span style="color:var(--tx3);">→</span>
+    </div>
+    <div class="cf" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;" onclick="go('s-admin-stats')">
+      <div><div style="font-size:14px;font-weight:600;">출석 통계 및 엑셀 출력</div><div style="font-size:12px;color:var(--tx2);margin-top:2px;">특강별 출석률 · 전체 데이터</div></div>
+      <span style="color:var(--tx3);">→</span>
+    </div>
+  </div>
+  <nav class="bnav">
+    <div class="ni on"><div class="nic">🏠</div>홈</div>
+    <div class="ni" onclick="go('s-admin-attendance')"><div class="nic">✅</div>출석현황</div>
+    <div class="ni" onclick="go('s-admin-lectures')"><div class="nic">📋</div>특강관리</div>
+    <div class="ni" onclick="go('s-admin-reviews')"><div class="nic">⭐</div>후기관리</div>
+  </nav>
+</div>
+
+<!-- ════ 관리자 - 특강 관리 ════ -->
+<div class="screen" id="s-admin-lectures">
+  <div class="topnav">
+    <div class="bbk" onclick="go('s-admin-home')">←</div>
+    <span class="ntitle">특강 관리</span>
+  </div>
+  <div class="scroll">
+    <button class="btn bp" style="margin-bottom:18px;" onclick="openM('m-new-lec')">+ 새 특강 생성</button>
+    <div class="stl">등록된 특강</div>
+    <div id="adm-lec-list"><div class="loading">불러오는 중…</div></div>
+  </div>
+</div>
+
+<!-- ════ 관리자 - 출석 현황 ════ -->
+<div class="screen" id="s-admin-attendance">
+  <div class="topnav">
+    <div class="bbk" onclick="go('s-admin-home')">←</div>
+    <span class="ntitle">실시간 출석 현황</span>
+    <span class="pill pa" id="att-badge">0명</span>
+  </div>
+  <div class="scroll">
+    <div class="card" style="margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:9px;">
+        <span style="font-size:13px;color:var(--tx2);">입장 현황</span>
+        <span style="font-size:15px;font-weight:700;" id="att-ratio">-</span>
+      </div>
+      <div class="pb"><div class="pf" id="att-pb" style="width:0%"></div></div>
+      <div style="display:flex;gap:16px;margin-top:9px;font-size:12px;color:var(--tx2);" id="att-sum"></div>
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:14px;">
+      <button class="btn bo bsm" onclick="openM('m-manual')" style="flex:1;">+ 수동 출석</button>
+      <button class="btn bs bsm" onclick="exportExcel()" style="flex:1;">엑셀 출력 📥</button>
+    </div>
+    <div class="stl">입장 순서</div>
+    <div class="card" style="padding:0 18px;"><div id="att-list"><div class="loading">로딩중…</div></div></div>
+  </div>
+</div>
+
+<!-- ════ 관리자 - 후기 관리 ════ -->
+<div class="screen" id="s-admin-reviews">
+  <div class="topnav">
+    <div class="bbk" onclick="go('s-admin-home')">←</div>
+    <span class="ntitle">수강 후기 관리</span>
+  </div>
+  <div class="scroll">
+    <button class="btn bp" style="margin-bottom:16px;" onclick="exportReviews()">📥 전체 후기 엑셀 다운로드</button>
+    <div id="admin-review-content"><div class="loading">후기를 불러오는 중…</div></div>
+  </div>
+</div>
+
+<!-- ════ 관리자 - 통계 ════ -->
+<div class="screen" id="s-admin-stats">
+  <div class="topnav">
+    <div class="bbk" onclick="go('s-admin-home')">←</div>
+    <span class="ntitle">출석 통계</span>
+  </div>
+  <div class="scroll">
+    <div class="sgrid">
+      <div class="sc"><div class="scv" style="color:var(--o);" id="st-tot">-</div><div class="scl">전체 수강 인원</div></div>
+      <div class="sc"><div class="scv" style="color:var(--a2);" id="st-avg">-</div><div class="scl">평균 이수 인원</div></div>
+    </div>
+    <div class="stl">특강별 출석 현황</div>
+    <div class="card" id="stat-bars"><div class="loading">통계 불러오는 중…</div></div>
+    <button class="btn bp" style="margin-top:6px;" onclick="exportExcel()">📥 전체 출석 데이터 엑셀 다운로드</button>
+    <div style="font-size:11px;color:var(--tx3);text-align:center;margin-top:7px;">사번 · 이름 · 부서 · 입장시각 · 퇴장시각 포함</div>
+  </div>
+</div>
+
+<!-- ════ MODAL: 수강 후기 ════ -->
+<div class="moverlay" id="m-review" onclick="closeM('m-review')">
+  <div class="msheet" onclick="event.stopPropagation()">
+    <div class="mh"></div>
+    <div class="mt">수강 후기 작성</div>
+    <div class="ms" id="rv-lec-name">특강명</div>
+
+    <div style="margin-bottom:18px;">
+      <div style="font-size:13px;font-weight:600;color:var(--tx);margin-bottom:10px;">📘 내용 만족도</div>
+      <div class="star-group" id="stars-content">
+        <span class="star" data-group="content" data-val="1" onclick="setStar('content',1)">★</span>
+        <span class="star" data-group="content" data-val="2" onclick="setStar('content',2)">★</span>
+        <span class="star" data-group="content" data-val="3" onclick="setStar('content',3)">★</span>
+        <span class="star" data-group="content" data-val="4" onclick="setStar('content',4)">★</span>
+        <span class="star" data-group="content" data-val="5" onclick="setStar('content',5)">★</span>
+      </div>
+      <div class="star-label" id="label-content">별을 눌러 평가해주세요</div>
+    </div>
+
+    <div style="margin-bottom:18px;">
+      <div style="font-size:13px;font-weight:600;color:var(--tx);margin-bottom:10px;">🎤 강사 만족도</div>
+      <div class="star-group" id="stars-speaker">
+        <span class="star" data-group="speaker" data-val="1" onclick="setStar('speaker',1)">★</span>
+        <span class="star" data-group="speaker" data-val="2" onclick="setStar('speaker',2)">★</span>
+        <span class="star" data-group="speaker" data-val="3" onclick="setStar('speaker',3)">★</span>
+        <span class="star" data-group="speaker" data-val="4" onclick="setStar('speaker',4)">★</span>
+        <span class="star" data-group="speaker" data-val="5" onclick="setStar('speaker',5)">★</span>
+      </div>
+      <div class="star-label" id="label-speaker">별을 눌러 평가해주세요</div>
+    </div>
+
+    <div class="ig">
+      <div class="lbl">한줄 후기 (선택)</div>
+      <textarea class="inp" id="rv-text" rows="3" placeholder="특강에 대한 자유로운 의견을 남겨주세요" style="resize:none;line-height:1.6;"></textarea>
+    </div>
+    <button class="btn bp" onclick="submitReview()">후기 제출하기</button>
+    <button class="btn bs" style="margin-top:8px;" onclick="closeM('m-review');backHome()">건너뛰기</button>
+  </div>
+</div>
+
+<!-- ════ MODAL: 새 특강 ════ -->
+<div class="moverlay" id="m-new-lec" onclick="closeM('m-new-lec')">
+  <div class="msheet" onclick="event.stopPropagation()">
+    <div class="mh"></div>
+    <div class="mt">새 특강 생성</div>
+    <div class="ms">생성 즉시 사용자 화면에 실시간 반영됩니다</div>
+    <div class="ig"><div class="lbl">특강 제목</div><input class="inp" id="nl-t" placeholder="예: AI 시대의 비즈니스 전략"></div>
+    <div class="ig"><div class="lbl">날짜</div><input class="inp" type="date" id="nl-d"></div>
+    <div class="ig"><div class="lbl">시간</div><input class="inp" id="nl-tm" placeholder="예: 14:00 – 16:00"></div>
+    <div class="ig"><div class="lbl">장소</div><input class="inp" id="nl-pl" placeholder="예: 대강당 B1"></div>
+    <div class="ig"><div class="lbl">강사</div><input class="inp" id="nl-sp" placeholder="예: 홍길동 대표"></div>
+    <div class="ig"><div class="lbl">입장 코드</div>
+      <div style="display:flex;gap:6px;"><input class="inp" id="nl-en" placeholder="비워두면 자동생성" style="flex:1;"><button class="bck" onclick="rndInto('nl-en')">🔄</button></div></div>
+    <div class="ig"><div class="lbl">퇴장 코드</div>
+      <div style="display:flex;gap:6px;"><input class="inp" id="nl-ex" placeholder="비워두면 자동생성" style="flex:1;"><button class="bck" onclick="rndInto('nl-ex')">🔄</button></div></div>
+    <div class="ig"><div class="lbl">상태</div>
+      <select class="inp" id="nl-st"><option value="upcoming">예정</option><option value="live">진행중 (LIVE)</option><option value="done">완료</option></select></div>
+    <button class="btn bp" onclick="createLecture()">특강 생성 및 게시</button>
+  </div>
+</div>
+
+<!-- ════ MODAL: 자료 업로드 ════ -->
+<div class="moverlay" id="m-upload" onclick="closeM('m-upload')">
+  <div class="msheet" onclick="event.stopPropagation()">
+    <div class="mh"></div>
+    <div class="mt">자료 업로드</div>
+    <div class="ms" id="up-lec-name">특강명</div>
+
+    <!-- 파일 / 링크 탭 -->
+    <div class="up-tab-row">
+      <button class="up-tab on" id="uptab-file" onclick="switchUpTab('file')">📎 파일 첨부</button>
+      <button class="up-tab" id="uptab-link" onclick="switchUpTab('link')">🔗 링크 입력</button>
+      <button class="up-tab" id="uptab-notice" onclick="switchUpTab('notice')">📢 공지</button>
+    </div>
+
+    <div class="ig"><div class="lbl">자료 제목</div><input class="inp" id="up-t" placeholder="예: 강의 발표자료"></div>
+
+    <!-- 파일 첨부 영역 -->
+    <div id="up-panel-file">
+      <div class="dropzone" id="dropzone"
+           ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDrop(event)">
+        <input type="file" id="up-file-input" accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.zip,.png,.jpg,.jpeg" onchange="onFileChange(event)">
+        <div class="dropzone-icon">📂</div>
+        <div class="dropzone-txt">파일을 여기에 끌어다 놓거나 클릭해서 선택</div>
+        <div class="dropzone-sub">PDF · PPT · Word · Excel · 이미지 · ZIP (최대 50MB)</div>
+      </div>
+      <div class="file-preview" id="file-preview" style="display:none;">
+        <div class="file-preview-ico" id="fp-icon">📄</div>
+        <div style="flex:1;min-width:0;">
+          <div class="file-preview-name" id="fp-name"></div>
+          <div class="file-preview-size" id="fp-size"></div>
+        </div>
+        <button class="file-preview-del" onclick="clearFile()">✕</button>
+      </div>
+      <div class="up-progress" id="up-progress">
+        <div class="up-progress-fill" id="up-progress-fill"></div>
+      </div>
+    </div>
+
+    <!-- 링크 입력 영역 -->
+    <div id="up-panel-link" style="display:none;">
+      <div class="ig"><div class="lbl">URL</div><input class="inp" id="up-u" placeholder="https://..."></div>
+    </div>
+
+    <!-- 공지 입력 영역 -->
+    <div id="up-panel-notice" style="display:none;">
+      <div class="ig"><div class="lbl">공지 내용</div>
+        <textarea class="inp" id="up-notice-text" rows="3" placeholder="공지사항 내용을 입력해주세요" style="resize:none;line-height:1.6;"></textarea>
+      </div>
+    </div>
+
+    <button class="btn bp" id="up-submit-btn" onclick="uploadMat()" style="margin-top:4px;">업로드 (사용자 화면 즉시 반영)</button>
+    <button class="btn bs" style="margin-top:8px;" onclick="closeM('m-upload')">취소</button>
+  </div>
+</div>
+
+<!-- ════ MODAL: 코드 수정 ════ -->
+<div class="moverlay" id="m-edit-code" onclick="closeM('m-edit-code')">
+  <div class="msheet" onclick="event.stopPropagation()">
+    <div class="mh"></div>
+    <div class="mt">코드 수정</div>
+    <div class="ms" id="ec-lec-name"></div>
+    <div class="ig"><div class="lbl">입장 코드</div>
+      <div style="display:flex;gap:6px;"><input class="inp" id="ec-en" style="font-size:22px;font-weight:700;letter-spacing:4px;text-align:center;flex:1;"><button class="bck" onclick="rndInto('ec-en')">🔄</button></div></div>
+    <div class="ig"><div class="lbl">퇴장 코드</div>
+      <div style="display:flex;gap:6px;"><input class="inp" id="ec-ex" style="font-size:22px;font-weight:700;letter-spacing:4px;text-align:center;flex:1;"><button class="bck" onclick="rndInto('ec-ex')">🔄</button></div></div>
+    <button class="btn bp" onclick="saveCode()">저장 (즉시 반영)</button>
+  </div>
+</div>
+
+<!-- ════ MODAL: 수동 출석 ════ -->
+<div class="moverlay" id="m-manual" onclick="closeM('m-manual')">
+  <div class="msheet" onclick="event.stopPropagation()">
+    <div class="mh"></div>
+    <div class="mt">수동 출석 처리</div>
+    <div class="ms">코드 입력이 어려운 경우 직접 처리합니다</div>
+    <div class="ig"><div class="lbl">사번</div><input class="inp" id="ma-e" placeholder="20240001"></div>
+    <div class="ig"><div class="lbl">이름</div><input class="inp" id="ma-n" placeholder="홍길동"></div>
+    <div class="ig"><div class="lbl">부서</div><input class="inp" id="ma-d" placeholder="인사팀"></div>
+    <div class="ig"><div class="lbl">처리 유형</div>
+      <select class="inp" id="ma-t"><option value="entry">입장</option><option value="exit">퇴장</option></select></div>
+    <button class="btn bp" onclick="manualAtt()">출석 처리</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+</div>
+
+<script>
+// ── STATE ──────────────────────────────────────────
+const S = { user:null, isAdmin:false, activeLecId:null, editLecId:null,
+            reviewLecId:null, reviewLecName:'',
+            starContent:0, starSpeaker:0,
+            selectedLecId:null };
+window._lectures   = window._lectures   || {};
+window._attendance = window._attendance || {};
+window._reviews    = window._reviews    || {};
+
+const starLabels = ['','별로였어요 😞','아쉬웠어요 😐','보통이에요 🙂','좋았어요 😊','최고예요! 🌟'];
+
+// ── ROUTER ────────────────────────────────────────
+function go(id){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  window.scrollTo(0,0);
+}
+
+// ── CLOCK ─────────────────────────────────────────
+function tick(){ const d=new Date(); document.querySelectorAll('.clk').forEach(e=>e.textContent=`${z(d.getHours())}:${z(d.getMinutes())}`); }
+function z(n){ return String(n).padStart(2,'0'); }
+tick(); setInterval(tick,30000);
+
+// ── SUPABASE HELPERS ──────────────────────────────
+// 모든 DB 조작은 이 헬퍼를 통해 실행됩니다.
+const fb = {
+  ready(){ return !!window._sbReady; },
+
+  // lectures upsert
+  async saveLecture(id, data){
+    if(!this.ready()) return;
+    const row = {
+      id, title:data.title, date:data.date, time:data.time||null,
+      place:data.place||null, speaker:data.speaker||null,
+      entry_code:data.entryCode||null, exit_code:data.exitCode||null,
+      status:data.status||'upcoming', materials:data.materials||{},
+    };
+    if(id) await window._sb.from('lectures').update(row).eq('id',id);
+    else { const {data:d}=await window._sb.from('lectures').insert(row).select().single(); return d?.id; }
+  },
+
+  // lectures insert (새 특강)
+  async push(table, data){
+    if(!this.ready()) return null;
+    if(table==='lectures'){
+      const row={
+        title:data.title, date:data.date, time:data.time||null,
+        place:data.place||null, speaker:data.speaker||null,
+        entry_code:data.entryCode||null, exit_code:data.exitCode||null,
+        status:data.status||'upcoming', materials:{},
+      };
+      const {data:d}=await window._sb.from('lectures').insert(row).select().single();
+      return d?.id;
+    }
+    // reviews
+    if(table.startsWith('reviews/')){
+      const lecId=table.split('/')[1];
+      const row={
+        lecture_id:lecId, lec_name:data.lecName,
+        emp_no:data.empNo, name:data.name, dept:data.dept,
+        star_content:data.starContent, star_speaker:data.starSpeaker,
+        review_text:data.text||null,
+      };
+      const {data:d}=await window._sb.from('reviews').insert(row).select().single();
+      return d?.id;
+    }
+    // materials: lectures 테이블의 jsonb 컬럼 업데이트
+    if(table.includes('/materials')){
+      const lecId=table.split('/')[0].replace('lectures/','');
+      const lec=window._lectures[lecId];
+      // 기존 materials 깊은 복사 (null/배열 방어)
+      let mats = lec?.materials;
+      if(!mats || Array.isArray(mats)) mats = {};
+      else mats = JSON.parse(JSON.stringify(mats));
+      const key='M'+Date.now();
+      mats[key]=data;
+      // Supabase 업데이트
+      const {error} = await window._sb.from('lectures').update({materials: mats}).eq('id', lecId);
+      if(error){ console.error('materials 업데이트 실패:', error); return null; }
+      // 로컬 즉시 반영 (Realtime 지연 보완)
+      if(window._lectures[lecId]) window._lectures[lecId].materials = mats;
+      renderHistory(); renderAdminLecList();
+      return key;
+    }
+    return null;
+  },
+
+  // update
+  async upd(table, data){
+    if(!this.ready()) return;
+    // users 테이블
+    if(table.startsWith('users/')){
+      const emp=table.split('/')[1];
+      await window._sb.from('users').upsert({emp_no:emp,name:data.name,dept:data.dept,last_login:new Date().toISOString()},{onConflict:'emp_no'});
+      return;
+    }
+    // lectures 필드 업데이트
+    if(table.startsWith('lectures/')){
+      const id=table.split('/')[1];
+      const row={};
+      if(data.entryCode!==undefined) row.entry_code=data.entryCode;
+      if(data.exitCode!==undefined) row.exit_code=data.exitCode;
+      if(data.status!==undefined) row.status=data.status;
+      await window._sb.from('lectures').update(row).eq('id',id);
+      return;
+    }
+  },
+
+  // set (attendance upsert)
+  async set(path, data){
+    if(!this.ready()) return;
+    // attendance/{lecId}/{empNo}
+    if(path.startsWith('attendance/')){
+      const parts=path.split('/');
+      const lecId=parts[1], empNo=parts[2];
+      const row={
+        lecture_id:lecId, emp_no:empNo,
+        name:data.name, dept:data.dept,
+        entry_time:data.entryTime||null, entry_ts:data.entryTs||null,
+        exit_time:data.exitTime||null, exit_ts:data.exitTs||null,
+      };
+      await window._sb.from('attendance').upsert(row,{onConflict:'lecture_id,emp_no'});
+      return;
+    }
+  },
+
+  // delete
+  async del(path){
+    if(!this.ready()) return;
+    if(path.startsWith('lectures/')){
+      const id=path.split('/')[1];
+      await window._sb.from('lectures').delete().eq('id',id);
+    }
+    if(path.startsWith('attendance/')){
+      const id=path.split('/')[1];
+      await window._sb.from('attendance').delete().eq('lecture_id',id);
+    }
+    if(path.startsWith('reviews/')){
+      const id=path.split('/')[1];
+      await window._sb.from('reviews').delete().eq('lecture_id',id);
+    }
+  },
+};
+
+// ── LOGIN ─────────────────────────────────────────
+function doLogin(){
+  const emp=v('li-emp'), name=v('li-name'), dept=v('li-dept');
+  if(!emp||!name||!dept){ toast('사번, 이름, 부서를 모두 입력해주세요'); return; }
+  S.user={empNo:emp,name,dept};
+  fb.upd(`users/${emp}`,{empNo:emp,name,dept,lastLogin:Date.now()});
+  qs('greet-name').textContent=name;
+  qs('my-name').textContent=name;
+  qs('my-info').textContent=`사번 ${emp} · ${dept}`;
+  renderHome(); renderHistory(); renderMyHist();
+  go('s-user-home');
+}
+function doAdminLogin(){
+  const id=v('ad-id'), pw=v('ad-pw');
+  if(id==='admin'&&pw){ S.isAdmin=true; go('s-admin-home'); }
+  else toast('관리자 ID 또는 비밀번호가 올바르지 않습니다');
+}
+function doLogout(){ S.user=null; go('s-login'); }
+function doAdminLogout(){ S.isAdmin=false; go('s-login'); }
+
+// ── EXPORT REVIEWS EXCEL ──────────────────────────────
+function exportReviews(){
+  const rvAll=window._reviews||{};
+  const lecs=window._lectures||{};
+  let allRvs=[];
+  for(const lid in rvAll) for(const k in rvAll[lid]) allRvs.push(rvAll[lid][k]);
+  if(!allRvs.length){ toast('다운로드할 후기가 없습니다'); return; }
+
+  // 특강별 엑셀 — 시트 구분을 헤더 행으로 표현
+  let csv='\uFEFF특강명,날짜,사번,이름,부서,내용 만족도,강사 만족도,한줄 후기,작성일시\n';
+  for(const lid in rvAll){
+    const rvs=Object.values(rvAll[lid]||{}).sort((a,b)=>(a.ts||0)-(b.ts||0));
+    if(!rvs.length) continue;
+    const lecName=lecs[lid]?.title||lid;
+    const lecDate=lecs[lid]?.date||'';
+    rvs.forEach(r=>{
+      const text=(r.text||'').replace(/"/g,'""');
+      csv+=`"${lecName}",${lecDate},${r.empNo||''},"${r.name||''}","${r.dept||''}",${r.starContent||''},${r.starSpeaker||''},"${text}","${r.createdAt||''}"\n`;
+    });
+  }
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+  const a=Object.assign(document.createElement('a'),{
+    href:URL.createObjectURL(blob),
+    download:'수강후기_'+new Date().toLocaleDateString('ko-KR').replace(/\. /g,'-').replace('.','')+'_전체.csv'
+  });
+  a.click();
+  toast('후기 엑셀 다운로드 완료 📥');
+}
+
+// ── 특강별 후기 엑셀 ──────────────────────────────────
+function exportReviewsByLec(lid){
+  const rvAll=window._reviews||{};
+  const lecs=window._lectures||{};
+  const rvs=Object.values(rvAll[lid]||{}).sort((a,b)=>(a.ts||0)-(b.ts||0));
+  if(!rvs.length){ toast('해당 특강의 후기가 없습니다'); return; }
+  const lecName=lecs[lid]?.title||lid;
+  const lecDate=lecs[lid]?.date||'';
+  let csv='\uFEFF특강명,날짜,사번,이름,부서,내용 만족도,강사 만족도,한줄 후기,작성일시\n';
+  rvs.forEach(r=>{
+    const text=(r.text||'').replace(/"/g,'""');
+    csv+=`"${lecName}",${lecDate},${r.empNo||''},"${r.name||''}","${r.dept||''}",${r.starContent||''},${r.starSpeaker||''},"${text}","${r.createdAt||''}"\n`;
+  });
+  const safeName=lecName.replace(/[^\w\uAC00-\uD7A3]/g,'_').slice(0,20);
+  const a=Object.assign(document.createElement('a'),{
+    href:URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'})),
+    download:`수강후기_${lecDate}_${safeName}.csv`
+  });
+  a.click();
+  toast(`${lecName} 후기 다운로드 완료 📥`);
+}
+
+// ── BOTTOM NAV ────────────────────────────────────
+const tabMap={home:'s-user-home',attend:'s-attend',history:'s-history',mypage:'s-mypage'};
+function utab(t,el){
+  if(el){ document.querySelectorAll('.bnav .ni').forEach(n=>n.classList.remove('on')); el.classList.add('on'); }
+  if(t==='mypage') renderMyHist();
+  if(t==='history') renderHistory();
+  if(t==='attend'){
+    S.selectedLecId=null;
+    qs('attend-lec-select').style.display='block';
+    qs('attend-code-area').style.display='none';
+    renderLiveLecButtons();
+  }
+  go(tabMap[t]);
+}
+function atab(t,el){
+  if(el){ document.querySelectorAll('#atabs .tb').forEach(b=>b.classList.remove('on')); el.classList.add('on'); }
+  qs('panel-entry').style.display=t==='entry'?'block':'none';
+  qs('panel-exit').style.display=t==='exit'?'block':'none';
+}
+function backHome(){ go('s-user-home'); }
+
+function goAttendExit(){
+  // 입장 완료 후 퇴장 화면으로 이동: 이전에 선택했던 특강이 있으면 바로 퇴장 탭으로
+  const lecs=window._lectures||{};
+  const lives=Object.entries(lecs).filter(([,l])=>l.status==='live');
+  S.selectedLecId=null;
+  qs('attend-lec-select').style.display='block';
+  qs('attend-code-area').style.display='none';
+  renderLiveLecButtons();
+  // 진행중 특강이 1개면 자동 선택 후 퇴장 탭 열기
+  if(lives.length===1){
+    selectLec(lives[0][0]);
+    atab('exit', document.querySelectorAll('#atabs .tb')[1]);
+  }
+  go('s-attend');
+}
+
+// ── OTP ───────────────────────────────────────────
+function onxt(el){ if(el.value.length===1){ const cs=[...el.closest('.otp-row').querySelectorAll('.oc')]; const i=cs.indexOf(el); if(i<cs.length-1) cs[i+1].focus(); } }
+function getOtp(rowId){ return [...document.querySelectorAll(`#${rowId} .oc`)].map(c=>c.value).join(''); }
+
+// ── SUBMIT CODE ───────────────────────────────────
+// ── 진행중 특강 선택 버튼 렌더 ──────────────────────
+function renderLiveLecButtons(){
+  const lecs=window._lectures||{};
+  const lives=Object.entries(lecs).filter(([,l])=>l.status==='live');
+  const btnEl=qs('live-lec-buttons');
+  const noEl=qs('no-live-msg');
+  if(!btnEl) return;
+  if(!lives.length){
+    btnEl.innerHTML=''; btnEl.style.display='none'; noEl.style.display='block'; return;
+  }
+  noEl.style.display='none'; btnEl.style.display='flex';
+  btnEl.innerHTML=lives.map(([id,l])=>{
+    const myAtt=window._attendance?.[id]?.[S.user?.empNo];
+    const myStatus=myAtt?.exitTime
+      ? '<span style="font-size:11px;color:#186832;margin-left:auto;">✓ 입퇴장 완료</span>'
+      : myAtt?.entryTime
+      ? '<span style="font-size:11px;color:var(--o);margin-left:auto;">입장완료 · 퇴장 대기</span>'
+      : '<span style="font-size:11px;color:var(--tx3);margin-left:auto;">미출석</span>';
+    return `<div onclick="selectLec('${id}')" style="background:var(--c2);border:1.5px solid var(--bd2);border-radius:var(--rs);padding:14px 16px;cursor:pointer;transition:border-color .2s;" onmouseover="this.style.borderColor='var(--a)'" onmouseout="this.style.borderColor='var(--bd2)'">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="width:8px;height:8px;border-radius:50%;background:var(--o);display:inline-block;animation:pls 1.5s infinite;flex-shrink:0;"></span>
+        <div style="flex:1;">
+          <div style="font-family:'Noto Serif KR',serif;font-size:14px;font-weight:700;color:var(--tx);">${l.title}</div>
+          <div style="font-size:11px;color:var(--tx2);margin-top:2px;">${l.date||''} ${l.time?'· '+l.time:''} ${l.place?'· '+l.place:''}</div>
+        </div>
+        ${myStatus}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function selectLec(lid){
+  S.selectedLecId=lid;
+  const lec=window._lectures[lid];
+  if(!lec) return;
+  qs('selected-lec-name').textContent=lec.title;
+  qs('attend-lec-select').style.display='none';
+  qs('attend-code-area').style.display='block';
+  // OTP 초기화
+  document.querySelectorAll('#otp-en .oc, #otp-ex .oc').forEach(c=>c.value='');
+  atab('entry', document.querySelector('#atabs .tb'));
+}
+
+function clearLecSelection(){
+  S.selectedLecId=null;
+  qs('attend-lec-select').style.display='block';
+  qs('attend-code-area').style.display='none';
+  renderLiveLecButtons();
+}
+
+async function submitCode(type){
+  if(!S.user){ toast('먼저 로그인해주세요'); go('s-login'); return; }
+  const code=getOtp(type==='entry'?'otp-en':'otp-ex');
+  if(code.length<6){ toast('코드 6자리를 모두 입력해주세요'); return; }
+
+  // 선택된 특강에서만 코드 검증
+  const lid=S.selectedLecId;
+  if(!lid){ toast('특강을 먼저 선택해주세요'); clearLecSelection(); return; }
+  const lecs=window._lectures||{};
+  const lec=lecs[lid];
+  if(!lec||lec.status!=='live'){ toast('해당 특강이 진행중이 아닙니다'); return; }
+
+  const correct=type==='entry'?lec.entryCode:lec.exitCode;
+  if(code!==correct){ toast('코드가 올바르지 않습니다'); return; }
+
+  const now=new Date().toLocaleString('ko-KR');
+  const path=`attendance/${lid}/${S.user.empNo}`;
+  const ex=(window._attendance?.[lid]?.[S.user.empNo])||{};
+  const rec={...ex,empNo:S.user.empNo,name:S.user.name,dept:S.user.dept};
+  if(type==='entry'){
+    if(rec.entryTime){ toast('이미 입장 처리되었습니다'); return; }
+    rec.entryTime=now; rec.entryTs=Date.now();
+  } else {
+    if(!rec.entryTime){ toast('먼저 입장 코드를 입력해주세요'); return; }
+    if(rec.exitTime){ toast('이미 퇴장 처리되었습니다'); return; }
+    rec.exitTime=now; rec.exitTs=Date.now();
+  }
+  await fb.set(path,rec);
+  if(!window._sbReady){ window._attendance[lid]=window._attendance[lid]||{}; window._attendance[lid][S.user.empNo]=rec; }
+
+  const cnt=calcCnt();
+  if(type==='entry'){
+    qs('suc-en-lec').textContent=lec.title;
+    qs('suc-en-ts').textContent=`${now} 기록됨`;
+    qs('s-cnt-en').textContent=cnt;
+    qs('s-pb-en').style.width=Math.round(cnt/6*100)+'%';
+    S.selectedLecId=null;
+    go('s-success-entry');
+  } else {
+    qs('suc-ex-lec').textContent=lec.title;
+    qs('suc-ex-ts').textContent=`${now} 기록됨`;
+    S.reviewLecId=lid;
+    S.reviewLecName=lec.title;
+    S.selectedLecId=null;
+    go('s-success-exit');
+  }
+}
+
+function calcCnt(){
+  if(!S.user) return 0;
+  let n=0; for(const lid in window._attendance||{}) if(window._attendance[lid]?.[S.user.empNo]?.entryTime) n++;
+  return n;
+}
+
+// ── 별점 ─────────────────────────────────────────
+function setStar(group, val){
+  S[group==='content'?'starContent':'starSpeaker']=val;
+  document.querySelectorAll(`#stars-${group} .star`).forEach((s,i)=>{
+    s.classList.toggle('on', i<val);
+  });
+  qs(`label-${group}`).textContent=starLabels[val];
+}
+
+function openReviewModal(){
+  // 별점 초기화
+  S.starContent=0; S.starSpeaker=0;
+  ['content','speaker'].forEach(g=>{
+    document.querySelectorAll(`#stars-${g} .star`).forEach(s=>s.classList.remove('on'));
+    qs(`label-${g}`).textContent='별을 눌러 평가해주세요';
+  });
+  qs('rv-text').value='';
+  qs('rv-lec-name').textContent=S.reviewLecName;
+  openM('m-review');
+}
+
+async function submitReview(){
+  if(!S.starContent){ toast('내용 만족도 별점을 선택해주세요'); return; }
+  if(!S.starSpeaker){ toast('강사 만족도 별점을 선택해주세요'); return; }
+  const now=new Date().toLocaleString('ko-KR');
+  const data={
+    lecId: S.reviewLecId,
+    lecName: S.reviewLecName,
+    empNo: S.user.empNo,
+    name: S.user.name,
+    dept: S.user.dept,
+    starContent: S.starContent,
+    starSpeaker: S.starSpeaker,
+    text: v('rv-text'),
+    createdAt: now,
+    ts: Date.now()
+  };
+  const key=await fb.push(`reviews/${S.reviewLecId}`, data);
+  if(!window._sbReady){
+    window._reviews[S.reviewLecId]=window._reviews[S.reviewLecId]||{};
+    window._reviews[S.reviewLecId][key]=data;
+    renderAdminReviews();
+  }
+  closeM('m-review');
+  toast('후기가 등록되었습니다 ✓ 감사합니다!');
+  backHome();
+}
+
+// ── RENDER: 홈 (예정+진행중만) ────────────────────
+function renderHome(){
+  const lecs=window._lectures||{};
+  const el=qs('home-lec-list'), empty=qs('home-empty');
+  const active=Object.entries(lecs)
+    .filter(([,l])=>l.status==='live'||l.status==='upcoming')
+    .sort((a,b)=>(a[1].date||'').localeCompare(b[1].date||''));
+  if(!active.length){
+    el.innerHTML=''; el.style.display='none'; empty.style.display='block';
+  } else {
+    empty.style.display='none'; el.style.display='block';
+    el.innerHTML=active.map(([id,l])=>{
+      const sp=l.status==='live'
+        ?`<span class="pill po"><span class="ldot"></span>진행중</span>`
+        :`<span class="pill pa">예정</span>`;
+      const myA=window._attendance?.[id]?.[S.user?.empNo];
+      const myS=myA?.entryTime?`<span class="pill pg">✓ 출석</span>`:'';
+      return `<div class="lc ${l.status}" onclick="if('${l.status}'==='live'){utab('attend',null)}">
+        <div class="lcd">${l.date||''} ${l.time?'· '+l.time:''}</div>
+        <div class="lct">${l.title}</div>
+        <div class="lci">${l.place?`<span>📍 ${l.place}</span>`:''}<span style="margin-left:auto;display:flex;gap:6px;">${myS}${sp}</span></div>
+      </div>`;
+    }).join('');
+  }
+  // 카운트 업데이트
+  const cnt=calcCnt();
+  qs('user-cnt').textContent=cnt;
+  qs('user-remain').textContent=6-cnt;
+  qs('user-pbar').style.width=Math.round(cnt/6*100)+'%';
+  // 진행중 특강명은 selectLec() 호출 시 개별 처리
+}
+
+// ── RENDER: 특강 이력 (완료된 강의 + 자료) ────────
+function renderHistory(){
+  const lecs=window._lectures||{};
+  const el=qs('history-list');
+  const done=Object.entries(lecs)
+    .filter(([,l])=>l.status==='done')
+    .sort((a,b)=>(b[1].date||'').localeCompare(a[1].date||''));
+  if(!done.length){ el.innerHTML='<div class="loading">완료된 특강이 없습니다</div>'; return; }
+  el.innerHTML=done.map(([id,l])=>{
+    const mats=l.materials?Object.values(l.materials):[];
+    const myA=window._attendance?.[id]?.[S.user?.empNo];
+    const myBadge=myA?.entryTime?`<span class="pill pg" style="margin-left:auto;">✓ 출석함</span>`:`<span class="pill pbr" style="margin-left:auto;">미출석</span>`;
+    // 후기 평균 별점
+    const rvs=Object.values(window._reviews?.[id]||{});
+    const avgC=rvs.length?Math.round(rvs.reduce((a,r)=>a+r.starContent,0)/rvs.length*10)/10:null;
+    const avgS=rvs.length?Math.round(rvs.reduce((a,r)=>a+r.starSpeaker,0)/rvs.length*10)/10:null;
+    const ratingHtml=rvs.length
+      ?`<div style="display:flex;gap:12px;font-size:11px;color:var(--tx2);margin-top:4px;">
+          <span>📘 내용 <b style="color:var(--a);">${avgC}점</b></span>
+          <span>🎤 강사 <b style="color:var(--a);">${avgS}점</b></span>
+          <span style="color:var(--tx3);">후기 ${rvs.length}건</span>
+        </div>`
+      :'';
+    const matsHtml=mats.map(m=>{
+      const ext=(m.type||'').toLowerCase();
+      const ico = ext==='link' ? '🔗'
+                : ext==='notice' ? '📢'
+                : ['pdf'].includes(ext) ? '📄'
+                : ['ppt','pptx'].includes(ext) ? '📊'
+                : ['doc','docx'].includes(ext) ? '📝'
+                : ['xls','xlsx'].includes(ext) ? '📈'
+                : ['png','jpg','jpeg','gif'].includes(ext) ? '🖼️'
+                : ['zip'].includes(ext) ? '🗜️'
+                : '📎';
+      const action = m.url
+        ? `<a href="${m.url}" target="_blank" style="font-size:12px;color:var(--o);white-space:nowrap;margin-left:auto;font-weight:600;">열기 →</a>`
+        : '';
+      const extra = m.noticeText
+        ? `<div style="font-size:12px;color:var(--tx2);margin-top:5px;line-height:1.5;">${m.noticeText}</div>`
+        : '';
+      return `<div class="mat-row" style="align-items:flex-start;">
+        <div class="mat-ico" style="margin-top:2px;">${ico}</div>
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${m.title}</div>
+          <div style="font-size:11px;color:var(--tx3);margin-top:1px;">${m.uploadedAt||''}</div>
+          ${extra}
+        </div>${action}
+      </div>`;
+    }).join('');
+    return `<div class="hist-card">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:4px;">
+        <div class="lcd">${l.date||''} ${l.time?'· '+l.time:''}</div>${myBadge}
+      </div>
+      <div class="hist-lct">${l.title}</div>
+      <div class="hist-info">${l.speaker?`<span>👤 ${l.speaker}</span>`:''} ${l.place?`<span>📍 ${l.place}</span>`:''}</div>
+      ${ratingHtml}
+      ${mats.length?`<div style="margin-top:8px;">${matsHtml}</div>`:`<div style="font-size:12px;color:var(--tx3);margin-top:8px;padding-top:10px;border-top:1px solid var(--bd);">등록된 자료가 없습니다</div>`}
+    </div>`;
+  }).join('');
+}
+
+// ── RENDER: 마이 이력 ─────────────────────────────
+function renderMyHist(){
+  if(!S.user) return;
+  const att=window._attendance||{}, lecs=window._lectures||{};
+  const el=qs('my-hist'); let rows='';
+  for(const lid in att){
+    const rec=att[lid]?.[S.user.empNo]; if(!rec) continue;
+    rows+=`<div class="ar">
+      <div style="flex:1;"><div class="an">${lecs[lid]?.title||lid}</div><div class="ad">${lecs[lid]?.date||''}</div></div>
+      <div class="at">
+        <span style="color:var(--o);">입 ${fmt(rec.entryTime)}</span><br>
+        <span style="color:${rec.exitTime?'#186832':'var(--tx3)'};">퇴 ${fmt(rec.exitTime)}</span>
+      </div>
+    </div>`;
+  }
+  el.innerHTML=rows||'<div style="padding:16px 0;font-size:13px;color:var(--tx3);">출석 이력이 없습니다</div>';
+  const cnt=calcCnt();
+  qs('my-cnt').textContent=cnt; qs('my-rem').textContent=6-cnt;
+}
+
+// ── RENDER: 관리자 후기 대시보드 (홈 요약) ─────────
+function renderAdminReviews(){
+  const rvAll=window._reviews||{};
+  const lecs=window._lectures||{};
+
+  // 홈 요약 카드
+  const el=qs('review-dashboard');
+  let allRvs=[];
+  for(const lid in rvAll) for(const k in rvAll[lid]) allRvs.push(rvAll[lid][k]);
+  if(!allRvs.length){
+    el.innerHTML='<div class="cf" style="font-size:13px;color:var(--tx2);">아직 접수된 후기가 없습니다</div>';
+  } else {
+    const avgC=(allRvs.reduce((a,r)=>a+r.starContent,0)/allRvs.length).toFixed(1);
+    const avgS=(allRvs.reduce((a,r)=>a+r.starSpeaker,0)/allRvs.length).toFixed(1);
+    el.innerHTML=`<div class="rv-summary">
+      <div class="rv-sc">
+        <div class="rv-sc-val" style="color:var(--o);">${avgC}</div>
+        <div class="rv-sc-stars">${starsHtml(parseFloat(avgC))}</div>
+        <div class="rv-sc-lbl">내용 만족도 평균</div>
+      </div>
+      <div class="rv-sc">
+        <div class="rv-sc-val" style="color:var(--a2);">${avgS}</div>
+        <div class="rv-sc-stars">${starsHtml(parseFloat(avgS))}</div>
+        <div class="rv-sc-lbl">강사 만족도 평균</div>
+      </div>
+    </div>
+    <div class="cf" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;" onclick="go('s-admin-reviews')">
+      <span style="font-size:13px;font-weight:600;">전체 후기 ${allRvs.length}건 보기</span><span style="color:var(--tx3);">→</span>
+    </div>`;
+  }
+
+  // 관리자 후기 전체 페이지
+  const revEl=qs('admin-review-content');
+  if(!allRvs.length){ revEl.innerHTML='<div class="loading">접수된 후기가 없습니다</div>'; return; }
+
+  // 특강별로 그루핑
+  let html='';
+  for(const lid in rvAll){
+    const rvs=Object.values(rvAll[lid]||{}).sort((a,b)=>b.ts-a.ts);
+    if(!rvs.length) continue;
+    const lecName=lecs[lid]?.title||lid;
+    const lecDate=lecs[lid]?.date||'';
+    const avgC=(rvs.reduce((a,r)=>a+r.starContent,0)/rvs.length).toFixed(1);
+    const avgS=(rvs.reduce((a,r)=>a+r.starSpeaker,0)/rvs.length).toFixed(1);
+    html+=`<div style="margin-bottom:4px;">
+      <div class="stl" style="margin-top:12px;">${lecDate} · ${lecName}</div>
+      <div class="cf" style="display:flex;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+        <div style="text-align:center;"><div style="font-size:20px;font-weight:700;color:var(--o);">${avgC}</div><div style="font-size:10px;color:var(--tx3);">내용</div></div>
+        <div style="text-align:center;"><div style="font-size:20px;font-weight:700;color:var(--a2);">${avgS}</div><div style="font-size:10px;color:var(--tx3);">강사</div></div>
+        <div style="font-size:12px;color:var(--tx2);">후기 ${rvs.length}건</div>
+        <button class="btn bo bsm" style="margin-left:auto;padding:7px 12px;font-size:12px;" onclick="exportReviewsByLec('${lid}')">📥 이 특강 후기</button>
+      </div>`;
+    rvs.forEach(r=>{
+      html+=`<div class="rv-card">
+        <div class="rv-header">
+          <div><div class="rv-name">${r.name}</div><div class="rv-dept">${r.dept}</div></div>
+          <div style="text-align:right;">
+            <div style="font-size:11px;color:var(--tx3);">📘${starsHtml(r.starContent)} 🎤${starsHtml(r.starSpeaker)}</div>
+          </div>
+        </div>
+        ${r.text?`<div class="rv-text">"${r.text}"</div>`:''}
+        <div class="rv-meta">${r.createdAt||''}</div>
+      </div>`;
+    });
+    html+='</div>';
+  }
+  revEl.innerHTML=html||'<div class="loading">후기가 없습니다</div>';
+}
+
+function starsHtml(val){
+  let s=''; const full=Math.floor(val); const half=val-full>=0.5;
+  for(let i=0;i<full;i++) s+='★';
+  if(half) s+='⭐';
+  return `<span style="color:var(--a);">${s}</span>`;
+}
+
+// ── RENDER: 관리자 특강 목록 ──────────────────────
+function renderAdminLecList(){
+  const lecs=window._lectures||{};
+  const el=qs('adm-lec-list');
+  const es=Object.entries(lecs).sort((a,b)=>(b[1].date||'').localeCompare(a[1].date||''));
+  if(!es.length){ el.innerHTML='<div class="loading">등록된 특강이 없습니다</div>'; return; }
+  el.innerHTML=es.map(([id,l])=>{
+    const sc=l.status==='live'?'live':l.status==='done'?'done':'upcoming';
+    const sl=l.status==='live'?'<span class="ldot"></span>진행중':l.status==='done'?'완료':'예정';
+    const pc=l.status==='live'?'po':l.status==='done'?'pg':'pbr';
+    const mc=l.materials?Object.keys(l.materials).length:0;
+    const en=l.entryCode||'미설정', ex=l.exitCode||'미설정';
+    return `<div class="lc ${sc}">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:2px;">
+        <div class="lcd">${l.date||''}</div><span class="pill ${pc}">${sl}</span>
+      </div>
+      <div class="lct">${l.title}</div>
+      <div class="lci" style="margin-bottom:4px;">${l.speaker?`<span>👤 ${l.speaker}</span>`:''} ${l.place?`<span>📍 ${l.place}</span>`:''} <span>📂 자료 ${mc}건</span></div>
+      <div style="font-size:12px;color:var(--tx2);margin-bottom:12px;">입장: <b style="color:var(--o);">${en}</b> &nbsp; 퇴장: <b style="color:var(--a2);">${ex}</b></div>
+      <div style="display:flex;gap:7px;flex-wrap:wrap;">
+        <button class="btn bp bsm" onclick="openUpload('${id}','${escq(l.title)}')">자료 업로드</button>
+        <button class="btn bo bsm" onclick="openEditCode('${id}','${escq(l.title)}','${en}','${ex}')">코드 수정</button>
+        <button class="btn bs bsm" onclick="changeStatus('${id}','${l.status}')">상태 변경</button>
+        <button class="btn bd- bsm" onclick="delLec('${id}')">삭제</button>
+      </div>
+    </div>`;
+  }).join('');
+  qs('a-lc').textContent=es.length;
+  updateStats();
+  renderLiveCard(es);
+}
+
+function renderLiveCard(es){
+  const live=es.find(([,l])=>l.status==='live');
+  const el=qs('live-card');
+  if(!live){ el.innerHTML='<div style="font-size:13px;color:var(--tx2);">진행중인 특강이 없습니다</div>'; return; }
+  const [id,l]=live;
+  el.innerHTML=`<div style="font-size:11px;color:var(--o);font-weight:700;margin-bottom:4px;"><span class="ldot"></span>진행중</div>
+    <div style="font-family:'Noto Serif KR',serif;font-size:16px;font-weight:700;margin-bottom:12px;">${l.title}</div>
+    <div class="cpair">
+      <div class="cbox en"><div class="cbl">입장 코드</div><div class="cbv">${l.entryCode||'----'}</div></div>
+      <div class="cbox ex"><div class="cbl">퇴장 코드</div><div class="cbv">${l.exitCode||'----'}</div></div>
+    </div>
+    <button class="btn bo" onclick="openEditCode('${id}','${escq(l.title)}','${l.entryCode||''}','${l.exitCode||''}')">코드 수정 →</button>`;
+}
+
+// ── RENDER: 출석 현황 ─────────────────────────────
+function renderAttList(){
+  const lecs=window._lectures||{}, att=window._attendance||{};
+  const live=Object.entries(lecs).find(([,l])=>l.status==='live');
+  const el=qs('att-list');
+  if(!live){ el.innerHTML='<div style="padding:16px 0;font-size:13px;color:var(--tx3);">진행중인 특강이 없습니다</div>'; return; }
+  const [lid]=live;
+  const recs=Object.values(att[lid]||{}).sort((a,b)=>(a.entryTs||0)-(b.entryTs||0));
+  if(!recs.length){ el.innerHTML='<div style="padding:16px 0;font-size:13px;color:var(--tx3);">아직 출석한 인원이 없습니다</div>'; return; }
+  el.innerHTML=recs.map(r=>`<div class="ar">
+    <div class="av">${(r.name||'?').charAt(0)}</div>
+    <div><div class="an">${r.name}</div><div class="ad">${r.dept}</div></div>
+    <div class="at"><span style="color:var(--o);">입 ${fmt(r.entryTime)}</span><br><span style="color:${r.exitTime?'#186832':'var(--tx3)'};">퇴 ${fmt(r.exitTime)}</span></div>
+  </div>`).join('');
+}
+
+function updateStats(){
+  const lecs=window._lectures||{}, att=window._attendance||{};
+  const live=Object.entries(lecs).find(([,l])=>l.status==='live');
+  const lr=live?Object.values(att[live[0]]||{}):[];
+  const en=lr.filter(r=>r.entryTime).length;
+  const ex=lr.filter(r=>r.exitTime).length;
+  const all=new Set(); for(const lid in att) for(const e in att[lid]) all.add(e);
+  qs('a-en').textContent=en; qs('a-ex').textContent=ex; qs('a-tot').textContent=all.size;
+  qs('att-badge').textContent=en+'명';
+  qs('att-ratio').textContent=en+'명 입장';
+  qs('att-sum').textContent=`🟠 입장 ${en}   🟡 퇴장 ${ex}`;
+  qs('att-pb').style.width=en?'100%':'0%';
+  qs('st-tot').textContent=all.size;
+  renderStatBars();
+}
+
+function renderStatBars(){
+  const lecs=window._lectures||{}, att=window._attendance||{};
+  const el=qs('stat-bars');
+  const es=Object.entries(lecs).sort((a,b)=>(a[1].date||'').localeCompare(b[1].date||''));
+  if(!es.length){ el.innerHTML='<div class="loading">특강이 없습니다</div>'; return; }
+  let tot=0,cnt=0,html='';
+  es.forEach(([id,l],i)=>{
+    const n=Object.values(att[id]||{}).filter(r=>r.entryTime).length;
+    tot+=n; cnt++;
+    html+=`<div style="margin-bottom:13px;">
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--tx2);margin-bottom:5px;">
+        <span>${i+1}차 · ${l.title}</span><span style="font-weight:600;color:var(--br);">${n}명</span>
+      </div>
+      <div class="pb"><div class="pf" style="width:${Math.min(n*8,100)}%;"></div></div>
+    </div>`;
+  });
+  el.innerHTML=html;
+  qs('st-avg').textContent=cnt?Math.round(tot/cnt)+'명':'-';
+}
+
+// ── CREATE LECTURE ────────────────────────────────
+async function createLecture(){
+  const t=v('nl-t'), d=v('nl-d');
+  if(!t){ toast('특강 제목을 입력해주세요'); return; }
+  if(!d){ toast('날짜를 선택해주세요'); return; }
+  const statusEl=document.getElementById('nl-st');
+  const data={
+    title:t, date:d,
+    time:v('nl-tm'), place:v('nl-pl'), speaker:v('nl-sp'),
+    entryCode:v('nl-en')||rnd(),
+    exitCode:v('nl-ex')||rnd(),
+    status:statusEl ? statusEl.value : 'upcoming',
+    createdAt:Date.now()
+  };
+  if(!window._sbReady){
+    const key='L'+Date.now();
+    window._lectures[key]=data;
+    renderHome(); renderHistory(); renderAdminLecList();
+    toast('특강이 생성되었습니다 ✓');
+    closeM('m-new-lec');
+    ['nl-t','nl-d','nl-tm','nl-pl','nl-sp','nl-en','nl-ex'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});
+    return;
+  }
+  await fb.push('lectures', data);
+  toast('특강이 생성되었습니다 ✓ 사용자 화면에 실시간 반영됩니다');
+  closeM('m-new-lec');
+  ['nl-t','nl-d','nl-tm','nl-pl','nl-sp','nl-en','nl-ex'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});
+}
+
+// ── UPLOAD MATERIAL ───────────────────────────────
+// ── 업로드 모달 상태 ─────────────────────────────
+let _upTab = 'file';
+let _upFile = null;
+
+function openUpload(lid, ln){
+  S.activeLecId = lid;
+  qs('up-lec-name').textContent = ln;
+  // 초기화
+  _upTab = 'file'; _upFile = null;
+  switchUpTab('file');
+  clearFile();
+  qs('up-t').value = '';
+  qs('up-u').value = '';
+  const nt = qs('up-notice-text'); if(nt) nt.value = '';
+  qs('up-progress').style.display = 'none';
+  qs('up-progress-fill').style.width = '0%';
+  openM('m-upload');
+}
+
+function switchUpTab(tab){
+  _upTab = tab;
+  ['file','link','notice'].forEach(t => {
+    qs('uptab-'+t).classList.toggle('on', t === tab);
+    qs('up-panel-'+t).style.display = t === tab ? 'block' : 'none';
+  });
+}
+
+// ── 드래그 앤 드롭 ────────────────────────────────
+function onDragOver(e){ e.preventDefault(); qs('dropzone').classList.add('drag'); }
+function onDragLeave(e){ qs('dropzone').classList.remove('drag'); }
+function onDrop(e){
+  e.preventDefault(); qs('dropzone').classList.remove('drag');
+  const file = e.dataTransfer.files[0];
+  if(file) setFile(file);
+}
+function onFileChange(e){ const file = e.target.files[0]; if(file) setFile(file); }
+
+function setFile(file){
+  if(file.size > 50 * 1024 * 1024){ toast('50MB 이하 파일만 업로드 가능합니다'); return; }
+  _upFile = file;
+  const ext = file.name.split('.').pop().toLowerCase();
+  const icons = {pdf:'📄', ppt:'📊', pptx:'📊', doc:'📝', docx:'📝',
+                 xls:'📈', xlsx:'📈', zip:'🗜️', png:'🖼️', jpg:'🖼️', jpeg:'🖼️'};
+  qs('fp-icon').textContent = icons[ext] || '📎';
+  qs('fp-name').textContent = file.name;
+  qs('fp-size').textContent = file.size > 1024*1024
+    ? (file.size/1024/1024).toFixed(1)+'MB'
+    : Math.round(file.size/1024)+'KB';
+  qs('file-preview').style.display = 'flex';
+  // 제목 자동완성
+  if(!qs('up-t').value) qs('up-t').value = file.name.replace(/\.[^.]+$/, '');
+}
+
+function clearFile(){
+  _upFile = null;
+  qs('file-preview').style.display = 'none';
+  const inp = qs('up-file-input'); if(inp) inp.value = '';
+}
+
+// ── 파일 → Supabase Storage 업로드 ───────────────
+async function uploadFileToStorage(file, lecId){
+  if(!window._sbReady) return null;
+  const ext = file.name.split('.').pop();
+  const path = `lectures/${lecId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9가-힣._-]/g,'_')}`;
+  // 진행바 표시
+  const prog = qs('up-progress'); const fill = qs('up-progress-fill');
+  prog.style.display = 'block'; fill.style.width = '10%';
+
+  const { data, error } = await window._sb.storage
+    .from('lecture-materials')
+    .upload(path, file, { cacheControl: '3600', upsert: false });
+
+  if(error){ console.error('Storage 업로드 실패:', error); fill.style.width = '0%'; prog.style.display = 'none'; return null; }
+
+  fill.style.width = '80%';
+  // 공개 URL 생성
+  const { data: urlData } = window._sb.storage
+    .from('lecture-materials')
+    .getPublicUrl(path);
+
+  fill.style.width = '100%';
+  setTimeout(() => { prog.style.display = 'none'; fill.style.width = '0%'; }, 600);
+  return urlData?.publicUrl || null;
+}
+
+// ── 업로드 실행 ───────────────────────────────────
+async function uploadMat(){
+  const t = v('up-t'); if(!t){ toast('자료 제목을 입력해주세요'); return; }
+  const now = new Date().toLocaleString('ko-KR');
+  const btn = qs('up-submit-btn');
+  btn.disabled = true; btn.textContent = '업로드 중…';
+
+  let data = { title:t, uploadedAt:now };
+
+  try {
+    if(_upTab === 'file'){
+      if(!_upFile){ toast('파일을 선택해주세요'); return; }
+      if(!window._sbReady){
+        // 데모 모드: 파일명만 저장
+        data.type = _upFile.name.split('.').pop().toLowerCase();
+        data.url = null;
+        data.fileName = _upFile.name;
+      } else {
+        const publicUrl = await uploadFileToStorage(_upFile, S.activeLecId);
+        if(!publicUrl){ toast('파일 업로드에 실패했습니다'); return; }
+        data.type = _upFile.name.split('.').pop().toLowerCase();
+        data.url = publicUrl;
+        data.fileName = _upFile.name;
+      }
+    } else if(_upTab === 'link'){
+      const url = v('up-u'); if(!url){ toast('URL을 입력해주세요'); return; }
+      data.type = 'link'; data.url = url;
+    } else {
+      const txt = qs('up-notice-text')?.value?.trim();
+      if(!txt){ toast('공지 내용을 입력해주세요'); return; }
+      data.type = 'notice'; data.url = null; data.noticeText = txt;
+    }
+
+    if(!window._sbReady){
+      const key = 'M'+Date.now();
+      window._lectures[S.activeLecId].materials = window._lectures[S.activeLecId].materials || {};
+      window._lectures[S.activeLecId].materials[key] = data;
+      renderHistory(); renderAdminLecList();
+      toast('자료가 등록되었습니다 ✓');
+    } else {
+      const key = await fb.push(`lectures/${S.activeLecId}/materials`, data);
+      toast(key ? '자료가 업로드되었습니다 ✓ 사용자 화면에 즉시 반영됩니다' : '업로드 중 오류가 발생했습니다');
+    }
+    closeM('m-upload');
+    clearFile();
+    ['up-t','up-u'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
+    const nt = qs('up-notice-text'); if(nt) nt.value = '';
+  } finally {
+    btn.disabled = false; btn.textContent = '업로드 (사용자 화면 즉시 반영)';
+  }
+}
+
+// ── EDIT CODE ─────────────────────────────────────
+function openEditCode(lid,ln,en,ex){ S.editLecId=lid; qs('ec-lec-name').textContent=ln; qs('ec-en').value=en; qs('ec-ex').value=ex; openM('m-edit-code'); }
+async function saveCode(){
+  const en=v('ec-en'), ex=v('ec-ex');
+  if(!en||!ex){ toast('코드를 모두 입력해주세요'); return; }
+  if(!window._sbReady){
+    if(window._lectures[S.editLecId]){ window._lectures[S.editLecId].entryCode=en; window._lectures[S.editLecId].exitCode=ex; }
+    renderAdminLecList(); toast('코드가 변경되었습니다 ✓'); closeM('m-edit-code'); return;
+  }
+  await fb.upd('lectures/'+S.editLecId,{entryCode:en,exitCode:ex});
+  toast('코드가 변경되었습니다 ✓'); closeM('m-edit-code');
+}
+
+// ── CHANGE STATUS ─────────────────────────────────
+async function changeStatus(lid,cur){
+  const order=['upcoming','live','done'];
+  const next=order[(order.indexOf(cur)+1)%order.length];
+  if(!window._sbReady){
+    if(window._lectures[lid]) window._lectures[lid].status=next;
+    renderHome(); renderHistory(); renderAdminLecList(); renderAttList(); updateStats();
+    toast('상태: '+(next==='live'?'진행중 🟠':next==='done'?'완료 ✓':'예정 📅'));
+    return;
+  }
+  await fb.upd('lectures/'+lid,{status:next});
+  toast('상태: '+(next==='live'?'진행중 🟠':next==='done'?'완료 ✓':'예정 📅'));
+}
+
+// ── DELETE LECTURE ────────────────────────────────
+async function delLec(lid){
+  if(!confirm('정말 삭제하시겠습니까?')) return;
+  await fb.del(`lectures/${lid}`); await fb.del(`attendance/${lid}`); await fb.del(`reviews/${lid}`);
+  if(!window._sbReady){ delete window._lectures[lid]; delete window._attendance[lid]; delete window._reviews[lid]; renderHome(); renderHistory(); renderAdminLecList(); }
+  toast('특강이 삭제되었습니다');
+}
+
+// ── MANUAL ATTENDANCE ─────────────────────────────
+async function manualAtt(){
+  const emp=v('ma-e'), name=v('ma-n'), dept=v('ma-d'), type=v('ma-t');
+  if(!emp||!name){ toast('사번과 이름을 입력해주세요'); return; }
+  const lecs=window._lectures||{};
+  const live=Object.entries(lecs).find(([,l])=>l.status==='live');
+  if(!live){ toast('진행중인 특강이 없습니다'); return; }
+  const [lid]=live;
+  const ex=(window._attendance?.[lid]?.[emp])||{};
+  const now=new Date().toLocaleString('ko-KR');
+  const rec={...ex,empNo:emp,name,dept};
+  if(type==='entry'){ rec.entryTime=now; rec.entryTs=Date.now(); } else { rec.exitTime=now; rec.exitTs=Date.now(); }
+  await fb.set(`attendance/${lid}/${emp}`,rec);
+  if(!window._sbReady){ window._attendance[lid]=window._attendance[lid]||{}; window._attendance[lid][emp]=rec; renderAttList(); updateStats(); }
+  toast(`${name} ${type==='entry'?'입장':'퇴장'} 처리 완료 ✓`); closeM('m-manual');
+}
+
+// ── EXCEL EXPORT ──────────────────────────────────
+function exportExcel(){
+  const lecs=window._lectures||{}, att=window._attendance||{};
+  let csv='\uFEFF사번,이름,부서,특강명,날짜,입장시각,퇴장시각\n';
+  for(const lid in att){ const l=lecs[lid]||{}; for(const e in att[lid]){ const r=att[lid][e]; csv+=`${r.empNo},${r.name},${r.dept},"${l.title||''}",${l.date||''},${r.entryTime||''},${r.exitTime||''}\n`; } }
+  const a=Object.assign(document.createElement('a'),{href:URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'})),download:'출석데이터_'+Date.now()+'.csv'});
+  a.click(); toast('엑셀 파일 다운로드 완료 📥');
+}
+
+// ── HELPERS ───────────────────────────────────────
+function v(id){ return (document.getElementById(id)||{}).value?.trim()||''; }
+function qs(id){ return document.getElementById(id); }
+function rnd(){ return String(Math.floor(100000+Math.random()*900000)); }
+function rndInto(id){ const e=document.getElementById(id); if(e) e.value=rnd(); }
+function escq(s){ return (s||'').replace(/'/g,"\\'"); }
+function fmt(ts){ if(!ts) return '-'; const p=ts.split(' '); return p[p.length-1]||ts; }
+function openM(id){ document.getElementById(id).classList.add('open'); }
+function closeM(id){ document.getElementById(id).classList.remove('open'); }
+function toast(msg){ const t=qs('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2800); }
+
+// ── DEMO MODE ─────────────────────────────────────
+window.addEventListener('load',()=>{
+  setTimeout(()=>{
+    if(!window._sbReady){
+      window._lectures={
+        'L1':{title:'AI 시대의 비즈니스 전략',date:'2025-06-20',time:'14:00 – 16:00',place:'대강당 B1',speaker:'김민수 대표',entryCode:'482935',exitCode:'736182',status:'live',createdAt:Date.now()},
+        'L2':{title:'ESG 경영과 지속 가능성',date:'2025-04-18',time:'14:00 – 16:00',place:'세미나실 3F',speaker:'이영희 교수',entryCode:'291847',exitCode:'583920',status:'done',createdAt:Date.now()-1e9,
+          materials:{'M1':{title:'ESG 강의 발표자료.pdf',type:'pdf',url:'#',uploadedAt:'2025. 4. 18. 오전 10:00:00'},
+                     'M2':{title:'참고 아티클 모음',type:'link',url:'#',uploadedAt:'2025. 4. 18. 오전 10:10:00'}}},
+        'L3':{title:'데이터 리터러시 실전 활용',date:'2025-08-22',time:'10:00 – 12:00',place:'대강당 B1',speaker:'박준혁 CTO',entryCode:'',exitCode:'',status:'upcoming',createdAt:Date.now()+1e9},
+      };
+      window._attendance={
+        'L2':{'20240001':{empNo:'20240001',name:'홍길동',dept:'인사팀',entryTime:'2025. 4. 18. 오후 2:01:33',entryTs:1713409293000,exitTime:'2025. 4. 18. 오후 4:02:10',exitTs:1713416530000}}
+      };
+      window._reviews={
+        'L2':{
+          'R1':{lecId:'L2',lecName:'ESG 경영과 지속 가능성',empNo:'20240001',name:'홍길동',dept:'인사팀',starContent:5,starSpeaker:4,text:'실제 업무에 바로 적용할 수 있어서 좋았습니다!',createdAt:'2025. 4. 18. 오후 4:05:00',ts:1713416700000},
+          'R2':{lecId:'L2',lecName:'ESG 경영과 지속 가능성',empNo:'20240002',name:'이서연',dept:'전략기획팀',starContent:4,starSpeaker:5,text:'강사님의 실제 경험 사례가 인상적이었습니다.',createdAt:'2025. 4. 18. 오후 4:08:00',ts:1713416880000},
+        }
+      };
+      renderHome(); renderHistory(); renderAdminLecList(); renderAttList(); updateStats(); renderAdminReviews();
+      renderLiveLecButtons();
+    }
+  },1200);
+});
+</script>
+</body>
+</html>
